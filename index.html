@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Порівняння НСЗУ і МІС</title>
+  </head>
+
+  <body>
+    <h2>Порівняння даних НСЗУ та МІС</h2>
+
+    <label>
+      Файл НСЗУ:
+      <input type="file" id="nszuFile" accept=".xlsx, .xls" />
+    </label>
+    <br /><br />
+    <label>
+      Файл МІС ДСГ:
+      <input type="file" id="misFile" accept=".xlsx, .xls" />
+    </label>
+    <br /><br />
+    <label>
+      Файл МІС Пацієнти:
+      <input type="file" id="misLocalEncountersFile" accept=".xlsx, .xls" />
+    </label>
+    <br /><br />
+
+    <button id="button" disabled>Порівняти файли</button>
+
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+    <script>
+      let nszu = [];
+      let mis = [];
+      let misLocalEncounters = [];
+
+      const nszuInput = document.getElementById("nszuFile");
+      const misInput = document.getElementById("misFile");
+      const misLocalEncountersInput = document.getElementById(
+        "misLocalEncountersFile"
+      );
+      const button = document.getElementById("button");
+
+      function readExcelFile(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            const data = new Uint8Array(e.target.result);
+            const workbook = XLSX.read(data, { type: "array" });
+            const sheetName = workbook.SheetNames[0];
+            const sheet = workbook.Sheets[sheetName];
+            const json = XLSX.utils.sheet_to_json(sheet);
+            resolve(json);
+          };
+          reader.onerror = (err) => reject(err);
+          reader.readAsArrayBuffer(file);
+        });
+      }
+
+      nszuInput.addEventListener("change", async (e) => {
+        const file = e.target.files[0];
+        if (file) {
+          nszu = await readExcelFile(file);
+          console.log("НСЗУ завантажено:", nszu.length, "рядків");
+          checkReady();
+        }
+      });
+
+      misInput.addEventListener("change", async (e) => {
+        const file = e.target.files[0];
+        if (file) {
+          mis = await readExcelFile(file);
+          console.log("МІС завантажено:", mis.length, "рядків");
+          checkReady();
+        }
+      });
+
+      misLocalEncountersInput.addEventListener("change", async (e) => {
+        const file = e.target.files[0];
+        if (file) {
+          misLocalEncounters = await readExcelFile(file);
+          console.log("МІС Encounters завантажено:", mis.length, "рядків");
+          checkReady();
+        }
+      });
+
+      function checkReady() {
+        if (nszu.length && mis.length && misLocalEncounters.length) {
+          button.disabled = false;
+        }
+      }
+
+      function xlsxHandler() {
+        const result = [];
+        let count = 0;
+
+        mis.forEach((misEncounter) => {
+          const nszuEncounter = nszu.find(
+            (el) => misEncounter["ЕСОЗ ID мед.документу"] == el["ID ЕМЗ"]
+          );
+          const misLocalEncounter = misLocalEncounters.find(
+            (el) =>
+              misEncounter["ЕСОЗ ID мед.документу"] == el["ЕСОЗ ID запису"]
+          );
+          ++count;
+
+          const diagnoseIsInMonitoring = nszu.find(
+            (el) =>
+              misLocalEncounter["Основний діагноз"].split(" ")[0] ==
+              el["Основний діагноз"].split(" ")[1]
+          );
+
+          result.push({
+            "Посилання на ЕМЗ": `https://ehr.h24.ua/dashboard/ehr_encounters/${misEncounter["Health24 ID мед.документу"]}`,
+            "ІД ЕМЗ": misEncounter["ЕСОЗ ID мед.документу"],
+            "ПІБ лікаря": misEncounter["ПІБ працівника"],
+            "Початкова ДСГ до автоматичного моніторингу": (() =>
+              nszuEncounter
+                ? nszuEncounter["Початкова ДСГ до автоматичного моніторингу"]
+                : null)(),
+            "ДСГ після автоматичного моніторингу": (() =>
+              nszuEncounter ? nszuEncounter["Номер послуги"] : null)(),
+            "ДСГ в МІС": misEncounter["Група медичних послуг/ ДСГ"],
+            "Діагноз наявний в записах з моніторингу": diagnoseIsInMonitoring
+              ? "Так"
+              : "Ні",
+            "Основний діагноз": misLocalEncounter["Основний діагноз"],
+            "Додаткові діагнози": (() => {
+              const dg = [];
+
+              for (let i = 1; i <= 10; i++) {
+                const giagnose = misLocalEncounter[`Дод. діагноз ${i}`];
+                if (giagnose) {
+                  dg.push(misLocalEncounter[`Дод. діагноз ${i}`]);
+                }
+              }
+
+              return dg.join(", ");
+            })(),
+            Інтервенції: (() => {
+              if (nszuEncounter) {
+                return nszuEncounter[
+                  "Перелік інтервенцій (послуги/діагностичні звіти/процедури)"
+                ];
+              } else {
+                const dg = [];
+
+                for (let i = 1; i <= 30; i++) {
+                  const giagnose = misLocalEncounter[`Послуга запису ${i}`];
+                  if (giagnose) {
+                    dg.push(misLocalEncounter[`Послуга запису ${i}`]);
+                  }
+                }
+
+                return dg.join(", ");
+              }
+            })(),
+          });
+        });
+
+        console.log("Порівняно:", count, "рядків");
+
+        const worksheet = XLSX.utils.json_to_sheet(result);
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Result");
+        XLSX.writeFile(workbook, "Compared.xlsx", { compression: true });
+      }
+
+      button.addEventListener("click", xlsxHandler);
+    </script>
+  </body>
+</html>
